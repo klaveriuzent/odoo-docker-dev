@@ -10,6 +10,14 @@ Odoo 18, 19, and 20 side by side with Docker Compose, for building and testing c
 
 All versions share one PostgreSQL 16 server, but each has its own database and file storage. You can run one version or all three.
 
+## Your operating system
+
+| System | What to know |
+| --- | --- |
+| Linux | Works with Docker Engine and the Compose plugin. |
+| macOS | Works with Docker Desktop. The images support both Apple silicon and Intel. |
+| Windows | Use Docker Desktop with WSL 2, and run the commands in a WSL terminal. Clone into your WSL home folder, not under `/mnt/c`, where files are slower and automatic reload may miss changes. |
+
 ## Setup
 
 You need Docker with Compose 2.23.1 or later. The examples use version 19. For another version, change `19` to `18` or `20`.
@@ -37,6 +45,22 @@ You need Docker with Compose 2.23.1 or later. The examples use version 19. For a
    ```
 
 Open http://localhost:8019 and sign in with `admin` / `admin`.
+
+## Example module
+
+`dev_notes` is a small notes app included for each version. It has a model, list and form views, access rules, and tests. Use it to check your setup or as a starting point:
+
+```bash
+docker compose run --rm odoo19 -i dev_notes --stop-after-init
+docker compose restart odoo19
+```
+
+Users see only their own notes, and administrators see all of them. The code is the same in every version except for access rules:
+
+| Version | Access rules |
+| --- | --- |
+| 18 and 19 | `ir.model.access.csv` for permissions and an `ir.rule` XML file for record rules |
+| 20 | One `ir.access.csv` file, because Odoo 20 combines both in `ir.access` |
 
 ## Work on a module
 

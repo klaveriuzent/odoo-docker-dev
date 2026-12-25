@@ -1,0 +1,3 @@
+id,name,model_id,group_id/id,operation,domain
+dev_note_access_own,Dev Notes: users manage their own notes,dev.note,base.group_user,crud,"[('user_id', '=', user.id)]"
+dev_note_access_admin,Dev Notes: administrators manage all notes,dev.note,base.group_system,crud,
