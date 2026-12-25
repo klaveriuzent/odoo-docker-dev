@@ -1,31 +1,74 @@
+name: odoo-dev
+
+# Shared by all Odoo versions. Each version adds its own image, database, port and addons.
+x-odoo: &odoo
+  # Reload when Python files change, and read XML views straight from the files.
+  command: ["--dev=reload,xml"]
+  environment:
+    HOST: db
+    USER: odoo
+    PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env first}
+  configs:
+    - source: odoo_conf
+      target: /etc/odoo/odoo.conf
+  depends_on:
+    db:
+      condition: service_healthy
+
 services:
   db:
-    image: postgres:15
+    image: postgres:16.16
     environment:
-      - POSTGRES_DB=${DB_NAME_DEFAULT}
-      - POSTGRES_USER=${DB_USER}
-      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env first}
+      POSTGRES_DB: postgres
     volumes:
-      - odoo-db-data:/var/lib/postgresql/data
-    restart: unless-stopped
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, because the first start runs a temporary server on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "odoo", "-d", "postgres"]
+      interval: 3s
+      retries: 20
 
-  web:
-    image: odoo:19.0
-    depends_on:
-      - db
-    ports:
-      - "8069:8069"
-      - "8072:8072"
-    command: odoo -d ${ODOO_DB_NAME} --db-filter=${ODOO_DB_NAME}
+  odoo18:
+    <<: *odoo
+    image: odoo:18.0-20261215
+    entrypoint: ["/entrypoint.sh", "odoo", "-d", "odoo18"]
+    ports: ["127.0.0.1:8018:8069"]
     volumes:
-      - ./addons:/mnt/extra-addons
-      - odoo-web-data:/var/lib/odoo
-    environment:
-      - PGHOST=db
-      - PGUSER=${DB_USER}
-      - PGPASSWORD=${DB_PASSWORD}
-    restart: unless-stopped
+      - ./18/addons:/mnt/extra-addons:ro
+      - files18:/var/lib/odoo
+
+  odoo19:
+    <<: *odoo
+    image: odoo:19.0-20261215
+    entrypoint: ["/entrypoint.sh", "odoo", "-d", "odoo19"]
+    ports: ["127.0.0.1:8019:8069"]
+    volumes:
+      - ./19/addons:/mnt/extra-addons:ro
+      - files19:/var/lib/odoo
+
+  odoo20:
+    <<: *odoo
+    image: odoo:20.0-20261215
+    entrypoint: ["/entrypoint.sh", "odoo", "-d", "odoo20"]
+    ports: ["127.0.0.1:8020:8069"]
+    volumes:
+      - ./20/addons:/mnt/extra-addons:ro
+      - files20:/var/lib/odoo
+
+configs:
+  odoo_conf:
+    content: |
+      [options]
+      addons_path = /mnt/extra-addons
+      data_dir = /var/lib/odoo
+      http_interface = 0.0.0.0
+      admin_passwd = ${ODOO_MASTER_PASSWORD:?Copy .env.example to .env first}
+      list_db = False
 
 volumes:
-  odoo-db-data:
-  odoo-web-data:
+  db-data:
+  files18:
+  files19:
+  files20:

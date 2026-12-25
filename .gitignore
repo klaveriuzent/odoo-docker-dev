@@ -1,5 +1,11 @@
-# .gitignore
+# Local settings and passwords
 .env
 
-# Ignore node_modules
-addons/sql_desk
+# Private modules and the local file that connects them
+sql_desk
+sql_desk/
+docker-compose.override.yml
+
+# Python
+__pycache__/
+*.pyc

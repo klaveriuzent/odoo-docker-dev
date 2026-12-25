@@ -1,96 +1,93 @@
-# Odoo 19 Development Environment
+# Odoo development environment
 
-This project provides an **Odoo 19** development environment using Docker Compose, with PostgreSQL 15 and custom module support.
+Odoo 18, 19, and 20 side by side with Docker Compose, for building and testing custom modules on each version.
 
-## Prerequisites
+| Version | URL | Database | Your modules |
+| --- | --- | --- | --- |
+| 18 | http://localhost:8018 | `odoo18` | `18/addons/` |
+| 19 | http://localhost:8019 | `odoo19` | `19/addons/` |
+| 20 | http://localhost:8020 | `odoo20` | `20/addons/` |
 
-- [Docker](https://docs.docker.com/engine/install/) (24+)
-- [Docker Compose](https://docs.docker.com/compose/install/) (2.20+)
-
-## Directory Structure
-
-```
-.
-├── addons/                 # Custom Odoo modules
-├── docker-compose.yml      # Docker service configuration
-├── .env.example            # Environment template
-├── .gitignore
-└── README.md
-```
+All versions share one PostgreSQL 16 server, but each has its own database and file storage. You can run one version or all three.
 
 ## Setup
 
-### 1. Clone the repository
+You need Docker with Compose 2.23.1 or later. The examples use version 19. For another version, change `19` to `18` or `20`.
+
+1. Clone the repository and create your settings file:
+
+   ```bash
+   git clone https://github.com/klaveriuzent/odoo.git
+   cd odoo
+   cp .env.example .env
+   ```
+
+2. Change both passwords in `.env`.
+
+3. Create the database. This is needed once per version:
+
+   ```bash
+   docker compose run --rm odoo19 -i base --stop-after-init
+   ```
+
+4. Start Odoo:
+
+   ```bash
+   docker compose up -d odoo19
+   ```
+
+Open http://localhost:8019 and sign in with `admin` / `admin`.
+
+## Work on a module
+
+Create one in `19/addons/`:
 
 ```bash
-git clone <repo-url>
-cd odoo-19
+docker compose run --rm --no-deps --user "$(id -u)" -v ./19/addons:/work \
+  --entrypoint odoo odoo19 scaffold my_module /work
 ```
 
-### 2. Configure environment
-
-Copy `.env.example` to `.env` and fill in the values:
+Install it, then restart Odoo:
 
 ```bash
-cp .env.example .env
+docker compose run --rm odoo19 -i my_module --stop-after-init
+docker compose restart odoo19
 ```
 
-Example `.env`:
-
-```ini
-DB_USER=odoo
-DB_PASSWORD=odoo
-DB_NAME_DEFAULT=postgres
-ODOO_DB_NAME=odoo_db
-```
-
-### 3. Start containers
+Python and XML view changes load automatically. After changing fields, security rules, or data files, update the module:
 
 ```bash
-docker compose up -d
+docker compose run --rm odoo19 -u my_module --stop-after-init
+docker compose restart odoo19
 ```
 
-Odoo will be available at [http://localhost:8069](http://localhost:8069).
+## Run tests
 
-## Adding Custom Modules
-
-1. Create a module directory inside `addons/`:
+Tests use a separate database, so your development data stays clean:
 
 ```bash
-mkdir addons/my_module
+docker compose run --rm odoo19 -d test19 -i my_module --test-tags /my_module --stop-after-init
 ```
 
-2. Create the standard Odoo module structure (`__manifest__.py`, `__init__.py`, models, views, etc.)
-
-3. The web container already mounts `./addons` to `/mnt/extra-addons`, so the module will be detected automatically after restart:
+To start again with an empty test database:
 
 ```bash
-docker compose restart web
+docker compose exec db dropdb -U odoo --if-exists test19
 ```
 
-## Useful Commands
+## Other commands
 
-| Command | Description |
-|---|---|
-| `docker compose up -d` | Start all containers in background |
-| `docker compose down` | Stop and remove containers |
-| `docker compose logs -f web` | Follow Odoo logs |
-| `docker compose restart web` | Restart Odoo service |
-| `docker compose exec web odoo -d odoo_db -i base` | Install base module on a specific database |
-| `docker compose exec db psql -U odoo odoo_db` | Access Odoo database via psql |
-
-## Ports
-
-| Port | Service |
-|---|---|
-| `8069` | Odoo (HTTP) |
-| `8072` | Odoo (longpolling) |
+| Command | What it does |
+| --- | --- |
+| `docker compose logs -f odoo19` | Follow the log |
+| `docker compose exec db psql -U odoo odoo19` | Open the database |
+| `docker compose exec odoo19 sh -c 'odoo shell -d odoo19 --no-http --db_host "$HOST" --db_user "$USER" --db_password "$PASSWORD"'` | Open a Python shell |
+| `docker compose down` | Stop everything and keep the data |
+| `docker compose down -v` | Stop everything and **delete all databases and files** |
 
 ## Notes
 
-- `.env` is listed in `.gitignore` and will not be committed.
-- Database and filestore data are stored in Docker volumes (`odoo-db-data`, `odoo-web-data`).
-- To delete all data (including volumes):
-
-```bash
-docker compose down -v
+- This setup is for development only. The ports are open to your own computer, not to the network.
+- The database manager page is turned off. Use the commands above instead.
+- The image versions are fixed in `docker-compose.yml`, so everyone gets the same build. Change the date in the tag to update.
+- `DB_PASSWORD` is only applied when the database is first created. To change it later, delete the data with `docker compose down -v` first.
