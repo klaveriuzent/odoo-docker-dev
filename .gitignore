@@ -6,6 +6,9 @@ sql_desk
 sql_desk/
 docker-compose.override.yml
 
+# Database backups made with ./dev
+backups/
+
 # Python
 __pycache__/
 *.pyc

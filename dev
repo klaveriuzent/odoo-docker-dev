@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Shortcuts for daily Odoo development. Run ./dev help for the list.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+VERSIONS=(18 19 20)
+
+usage() {
+    cat <<'HELP'
+Usage: ./dev <18|19|20> <command>
+
+Server
+  init [--demo]        Create the database, with demo data if you add --demo
+  start | stop         Start or stop this version
+  restart              Recreate the server, also after changing .env or docker-compose.yml
+  logs                 Follow the log
+  debug                Run in this terminal, so breakpoint() opens a prompt here
+
+Modules
+  new <module>         Create a module in <version>/addons/
+  install <module>     Install a module
+  update <module>      Update a module after changing fields, security, or data files
+  test <module>        Run its tests in a new, separate database
+
+Database
+  shell                Open an Odoo Python shell
+  psql                 Open the database
+  backup [name]        Save the database and files to backups/
+  restore <name>       Replace the database and files with a backup
+  reset                Delete the database and files of this version
+
+All versions
+  ./dev test-all <module>   Run the tests of a module on every version that has it
+  ./dev status              Show what is running
+  ./dev stop                Stop everything and keep the data
+HELP
+}
+
+fail() { echo "Error: $*" >&2; exit 1; }
+
+# Let Compose use a terminal only when there is one, so commands also work in scripts.
+tty_flag() { if [ -t 0 ] && [ -t 1 ]; then echo "-it"; else echo "-T"; fi; }
+
+confirm() {
+    [ "${YES:-}" = 1 ] && return
+    read -r -p "$1 Type yes to continue: " answer || true
+    [ "${answer:-}" = yes ] || fail "cancelled, nothing was changed."
+}
+
+need_module() {
+    [[ "${1:-}" =~ ^[a-z][a-z0-9_]*$ ]] || fail "give a module name, for example my_module."
+}
+
+need_backup_name() {
+    [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "use only letters, numbers, dots, dashes, and underscores in a backup name."
+}
+
+is_running() { [ -n "$(docker compose ps -q --status running "$service")" ]; }
+
+db_up() { docker compose up -d --wait db </dev/null >/dev/null 2>&1 || fail "the database server did not start. Try: docker compose logs db"; }
+
+db_exists() {
+    [ "$(docker compose exec -T db psql -U odoo postgres -Atc "select 1 from pg_database where datname = '$1'" </dev/null)" = 1 ]
+}
+
+need_database() {
+    db_up
+    db_exists "$database" || fail "Odoo $version has no database yet. Run: ./dev $version init"
+}
+
+# Odoo skips unknown modules and still reports success, so check the log as well.
+run_odoo() {
+    local log status=0
+    log=$(mktemp)
+    docker compose run --rm -T "$service" "$@" --stop-after-init 2>&1 </dev/null | tee "$log" || status=$?
+    if grep -q "invalid module names, ignored" "$log"; then
+        echo "Error: Odoo $version cannot find that module." >&2
+        status=1
+    fi
+    if [ "$status" = 0 ] && [ "${EXPECT_TESTS:-}" = 1 ] && ! grep -qE "of [1-9][0-9]* tests" "$log"; then
+        echo "Error: no tests were run." >&2
+        status=1
+    fi
+    rm -f "$log"
+    return "$status"
+}
+
+restart_if_running() { if is_running; then docker compose restart "$service"; fi; }
+
+drop_database() { docker compose exec -T db dropdb -U odoo --if-exists --force "$1" </dev/null; }
+
+run_tests() {
+    local status=0
+    db_up
+    drop_database "$test_database" 2>/dev/null
+    EXPECT_TESTS=1 run_odoo -d "$test_database" -i "$1" --test-tags "/$1" || status=$?
+    drop_database "$test_database" 2>/dev/null
+    return "$status"
+}
+
+use_version() {
+    version=$1
+    service="odoo$version"
+    database="odoo$version"
+    test_database="test$version"
+}
+
+[ $# -gt 0 ] || { usage; exit 1; }
+case "$1" in help | -h | --help) usage; exit ;; esac
+[ -f .env ] || fail "copy .env.example to .env and change both passwords first."
+
+case "$1" in
+    status) docker compose ps; exit ;;
+    stop) docker compose down; exit ;;
+    test-all)
+        need_module "${2:-}"
+        results=() failed=0
+        for v in "${VERSIONS[@]}"; do
+            use_version "$v"
+            if [ ! -d "$v/addons/$2" ]; then results+=("Odoo $v: not available"); continue; fi
+            if run_tests "$2"; then results+=("Odoo $v: passed"); else results+=("Odoo $v: FAILED"); failed=1; fi
+        done
+        printf '\n%s\n' "$2"; printf '  %s\n' "${results[@]}"
+        exit "$failed"
+        ;;
+    18 | 19 | 20) use_version "$1" ;;
+    *) usage >&2; exit 1 ;;
+esac
+
+command=${2:-}
+argument=${3:-}
+
+case "$command" in
+    init)
+        db_up
+        db_exists "$database" && fail "$database already exists. To start again, run: ./dev $version reset"
+        options=(-i base)
+        case "$argument" in
+            "") ;;
+            --demo) if [ "$version" = 18 ]; then options+=(--without-demo=); else options+=(--with-demo); fi ;;
+            *) fail "unknown option $argument" ;;
+        esac
+        run_odoo "${options[@]}"
+        echo "Ready. Run: ./dev $version start"
+        ;;
+    start)
+        need_database
+        docker compose up -d "$service"
+        echo "Odoo $version: http://$service.localhost:80$version"
+        ;;
+    stop) docker compose stop "$service" ;;
+    restart) need_database; docker compose up -d --force-recreate --no-deps "$service" ;;
+    logs) docker compose logs -f --tail 100 "$service" ;;
+    debug)
+        need_database
+        was_running=0
+        if is_running; then was_running=1; docker compose stop "$service"; fi
+        echo "Press Ctrl+C to stop. Open http://$service.localhost:80$version"
+        docker compose run --rm --service-ports "$service" || true
+        if [ "$was_running" = 1 ]; then docker compose up -d "$service"; fi
+        ;;
+    new)
+        need_module "$argument"
+        [ ! -e "$version/addons/$argument" ] || fail "$version/addons/$argument already exists."
+        docker compose run --rm -T --no-deps --user "$(id -u):$(id -g)" -v "./$version/addons:/work" \
+            --entrypoint odoo "$service" scaffold "$argument" /work
+        echo "Created $version/addons/$argument"
+        ;;
+    install) need_module "$argument"; need_database; run_odoo -i "$argument"; restart_if_running ;;
+    update) need_module "$argument"; need_database; run_odoo -u "$argument"; restart_if_running ;;
+    test) need_module "$argument"; run_tests "$argument" ;;
+    shell)
+        need_database
+        docker compose run --rm "$(tty_flag)" --entrypoint odoo "$service" shell -d "$database" --no-http
+        ;;
+    psql) need_database; docker compose exec "$(tty_flag)" db psql -U odoo "$database" ;;
+    backup)
+        name=${argument:-$(date +%Y%m%d-%H%M%S)}
+        need_backup_name "$name"
+        need_database
+        file="backups/$version-$name.tar"
+        [ ! -e "$file" ] || fail "$file already exists."
+        mkdir -p backups
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        docker compose exec -T db pg_dump -U odoo -Fc "$database" > "$work/database.dump"
+        docker compose run --rm -T --no-deps --entrypoint sh "$service" -c \
+            "mkdir -p /var/lib/odoo/filestore/$database && tar -C /var/lib/odoo/filestore/$database -cf - ." > "$work/filestore.tar"
+        tar -C "$work" -cf "$file.part" database.dump filestore.tar
+        mv "$file.part" "$file"
+        echo "Saved $file"
+        ;;
+    restore)
+        [ -n "$argument" ] || fail "give a backup name. Available: $(cd backups 2>/dev/null && ls "$version"-*.tar 2>/dev/null | sed "s/^$version-//; s/\.tar$//" | tr '\n' ' ')"
+        need_backup_name "$argument"
+        file="backups/$version-$argument.tar"
+        [ -f "$file" ] || fail "$file does not exist."
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        tar -C "$work" -xf "$file" database.dump filestore.tar 2>/dev/null || fail "$file is damaged or is not a backup made with ./dev."
+        db_up
+        confirm "This replaces the Odoo $version database and files."
+        # Load into a temporary database first, so a damaged backup cannot destroy the current one.
+        drop_database "restore$version" 2>/dev/null
+        docker compose exec -T db createdb -U odoo "restore$version" </dev/null
+        if ! docker compose exec -T db pg_restore -U odoo --no-owner --exit-on-error -d "restore$version" < "$work/database.dump"; then
+            drop_database "restore$version"
+            fail "the backup could not be read. Your database was not changed."
+        fi
+        was_running=0
+        if is_running; then was_running=1; docker compose stop "$service"; fi
+        drop_database "$database"
+        docker compose exec -T db psql -qU odoo postgres -c "alter database restore$version rename to $database"
+        docker compose run --rm -T --no-deps --entrypoint sh "$service" -c \
+            "rm -rf /var/lib/odoo/filestore/$database && mkdir -p /var/lib/odoo/filestore/$database && tar -C /var/lib/odoo/filestore/$database -xf -" < "$work/filestore.tar"
+        if [ "$was_running" = 1 ]; then docker compose up -d "$service"; fi
+        echo "Restored $file"
+        ;;
+    reset)
+        confirm "This deletes the Odoo $version database and files. Backups are kept."
+        db_up
+        docker compose stop "$service"
+        drop_database "$database"
+        docker compose run --rm -T --no-deps --entrypoint sh "$service" -c "rm -rf /var/lib/odoo/filestore/$database"
+        echo "Deleted. Run: ./dev $version init"
+        ;;
+    *) usage >&2; exit 1 ;;
+esac

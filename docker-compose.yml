@@ -4,10 +4,6 @@ name: odoo-dev
 x-odoo: &odoo
   # Reload when Python files change, and read XML views straight from the files.
   command: ["--dev=reload,xml"]
-  environment:
-    HOST: db
-    USER: odoo
-    PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env first}
   configs:
     - source: odoo_conf
       target: /etc/odoo/odoo.conf
@@ -33,8 +29,10 @@ services:
   odoo18:
     <<: *odoo
     image: odoo:18.0-20261215
-    entrypoint: ["/entrypoint.sh", "odoo", "-d", "odoo18"]
-    ports: ["127.0.0.1:8018:8069"]
+    # The port is the same inside and outside, so PDF reports can load their images and styles.
+    hostname: odoo18.localhost
+    entrypoint: ["/entrypoint.sh", "odoo", "-d", "odoo18", "--http-port=8018", "--without-demo=all"]
+    ports: ["127.0.0.1:8018:8018"]
     volumes:
       - ./18/addons:/mnt/extra-addons:ro
       - files18:/var/lib/odoo
@@ -42,8 +40,9 @@ services:
   odoo19:
     <<: *odoo
     image: odoo:19.0-20261215
-    entrypoint: ["/entrypoint.sh", "odoo", "-d", "odoo19"]
-    ports: ["127.0.0.1:8019:8069"]
+    hostname: odoo19.localhost
+    entrypoint: ["/entrypoint.sh", "odoo", "-d", "odoo19", "--http-port=8019"]
+    ports: ["127.0.0.1:8019:8019"]
     volumes:
       - ./19/addons:/mnt/extra-addons:ro
       - files19:/var/lib/odoo
@@ -51,8 +50,9 @@ services:
   odoo20:
     <<: *odoo
     image: odoo:20.0-20261215
-    entrypoint: ["/entrypoint.sh", "odoo", "-d", "odoo20"]
-    ports: ["127.0.0.1:8020:8069"]
+    hostname: odoo20.localhost
+    entrypoint: ["/entrypoint.sh", "odoo", "-d", "odoo20", "--http-port=8020"]
+    ports: ["127.0.0.1:8020:8020"]
     volumes:
       - ./20/addons:/mnt/extra-addons:ro
       - files20:/var/lib/odoo
@@ -64,6 +64,13 @@ configs:
       addons_path = /mnt/extra-addons
       data_dir = /var/lib/odoo
       http_interface = 0.0.0.0
+      db_host = db
+      db_port = 5432
+      db_user = odoo
+      db_password = ${DB_PASSWORD:?Copy .env.example to .env first}
+      ; No time limits, so a breakpoint can stay open as long as you need.
+      limit_time_cpu = 0
+      limit_time_real = 0
       admin_passwd = ${ODOO_MASTER_PASSWORD:?Copy .env.example to .env first}
       list_db = False
 
