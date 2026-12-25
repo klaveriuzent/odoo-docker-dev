@@ -17,8 +17,8 @@ You need Docker with Compose 2.23.1 or later. The examples use version 19. For a
 1. Clone the repository and create your settings file:
 
    ```bash
-   git clone https://github.com/klaveriuzent/odoo.git
-   cd odoo
+   git clone https://github.com/klaveriuzent/odoo-docker-dev.git
+   cd odoo-docker-dev
    cp .env.example .env
    ```
 
